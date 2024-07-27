@@ -1,5 +1,22 @@
-import sqlite3
+import os
+from pymongo import MongoClient
+from pymongo.server_api import ServerApi
 
 def get_db_connection():
-    conn = sqlite3.connect('cricket_auction.db')
-    return conn
+    uri = os.environ["MONGODB_URI"]
+    client = MongoClient(uri, server_api=ServerApi('1'))
+    db = client['hpl_auction']
+    return db
+
+def init_db():
+    db = get_db_connection()
+    
+    # Create collections if they don't exist
+    if 'users' not in db.list_collection_names():
+        db.create_collection('users')
+    if 'players' not in db.list_collection_names():
+        db.create_collection('players')
+    if 'teams' not in db.list_collection_names():
+        db.create_collection('teams')
+
+    print("Database initialized successfully.")
