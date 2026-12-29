@@ -1,0 +1,16 @@
+name = "hpl-auction"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+[assets]
+directory = "./docs"
+binding = "ASSETS"
+run_worker_first = ["/", "/api/*"]
+
+[[durable_objects.bindings]]
+name = "AUCTION"
+class_name = "Auction"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Auction"]

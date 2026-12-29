@@ -1,0 +1,7 @@
+# Publish only the web app. Keep rosters and auction exports out of Worker assets.
+*
+!index.html
+!app.js
+!engine.js
+!style.css
+!cricket.webp
