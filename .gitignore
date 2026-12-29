@@ -2,3 +2,26 @@ env/
 __pycache__/
 .DS_Store
 .env
+
+# Keep production data and credentials local.
+.dev.vars*
+.env*
+.wrangler/
+.serena/
+node_modules/
+*.sqlite*
+*.db
+*.db-*
+*.[cC][sS][vV]
+/data/
+/backups/
+*.xlsx
+*.xls
+*.pem
+*.key
+*.log
+creds.txt
+auctioneer.json
+secrets.*
+.DS_Store
+__pycache__/
