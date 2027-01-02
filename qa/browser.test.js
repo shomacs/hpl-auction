@@ -47,9 +47,8 @@ async function setup(p, csv, teams = 'East\nWest') {
   await p.click('#setup button')
 }
 async function bid(p, team, price) {
-  await p.selectOption('[name=team]', String(team))
   if (price !== undefined) await p.fill('[name=price]', String(price))
-  await p.click('#bid .primary')
+  await p.click('[data-act="bid-' + team + '"]')
 }
 async function login(p, key) {
   await act(p, 'account')
@@ -90,7 +89,7 @@ test('practice auction from CSV through complete, export, recall and undo', asyn
   await bid(p, 0, 150000)
   assert.ok(await p.isDisabled('[data-act=shuffle]'))
   assert.ok(await p.isDisabled('[data-act=unsold]'))
-  assert.equal(await p.locator('[name=team] option[value="0"]:disabled').count(), 1)
+  assert.equal(await p.locator('[data-act="bid-0"]:disabled').count(), 1)
   assert.equal(await p.inputValue('[name=price]'), '200000')
   await bid(p, 1, 500001)
   assert.match(await text(p, '#toast'), /Insufficient purse/)
@@ -103,7 +102,7 @@ test('practice auction from CSV through complete, export, recall and undo', asyn
   assert.equal(await text(p, '.hero h1'), 'Vikram Singh')
   await confirm(p, 'sold')
   await act(p, 'teams')
-  assert.match(await text(p, '.squads'), /₹3.5 L available/)
+  assert.match(await text(p, '.squads'), /Purse left\s+₹3.5 L/)
   await act(p, 'room')
   await confirm(p, 'unsold')
   await bid(p, 1, 500000)
@@ -308,3 +307,38 @@ test('player search and role filter survive a live update', async t => {
   assert.match(await text(p, '.player:visible'), /Vikram Singh/)
   assert.equal(await p.locator('[type=search]:focus').evaluate(el => el.selectionStart), 5)
 })
+
+// HPL #3 uses a synthetic export shaped like the captain roster sheet.
+test('HPL #3 imports 40 rows, excludes 4 captains, enforces tiered bidding in the live room', async t => {
+  const { page, key, get, post } = await session(t)
+  const p = await page('/')
+  await login(p, key)
+  await act(p, 'account'); await act(p, 'setup')
+  await p.selectOption('[name=season]', 'hpl3')
+  await p.fill('[name=teams]', 'Captain A\\nCaptain B\\nCaptain C\\nCaptain D'.replaceAll('\\n','\n'))
+  await p.fill('[name=budget]', '10000000')
+  const csv = ['Player,Auction status,Primary role,23 Jan,24 Jan,30 Jan,31 Jan',
+    ...Array.from({length:40},(_,i)=>'Synthetic '+i+','+(i<4?'Captain':'Auction pool')+',All-rounder,Yes,No,Yes,Yes')].join('\n')
+  await p.setInputFiles('[name=file]',{name:'roster.csv',mimeType:'text/csv',buffer:Buffer.from(csv)})
+  await p.check('[type=checkbox]'); await p.click('#setup button')
+  await show(p,'text=0 / 36 players'); await show(p,'[aria-label="Availability: 23 Jan, 30 Jan, 31 Jan"]')
+  const initial=await get()
+  assert.equal(initial.pool.length,36); assert.equal(initial.pool[0].name,'Synthetic 4')
+  assert.ok(initial.pool.every(x=>x.base===100000))
+  assert.equal(await p.inputValue('[name=price]'),'100000')
+  assert.ok(await p.locator('[name=price]').getAttribute('readonly')!==null)
+  assert.ok(await p.locator('[data-act="bid-0"]').innerText().then(s=>s.includes('max ₹90 L')))
+  for(let i=1;i<=10;i++){
+    await bid(p,i%2)
+    await p.waitForFunction(expected=>document.querySelector('[name=price]')?.value===String(expected),i<10?(i+1)*100000:1200000)
+  }
+  let s=await get(); assert.equal(s.bids.at(-1).price,1000000)
+  const invalid=await post({kind:'bid',version:s.version,team:2,price:1300000})
+  assert.equal(invalid.status,409); assert.match(await invalid.text(),/exact next bid/)
+  assert.equal((await get()).version,s.version)
+  await bid(p,2); await p.waitForFunction(()=>document.querySelector('[name=price]')?.value==='1400000')
+  await confirm(p,'sold'); await show(p,'text=1 / 36 players')
+  assert.match((await p.locator('.team').allTextContents()).join(' '),/8 open/)
+  s=await get(); assert.equal(s.results[0].price,1200000); assert.equal(s.results[0].team,2)
+})
+

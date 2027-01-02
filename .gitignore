@@ -20,3 +20,9 @@ auctioneer.json
 secrets.*
 .DS_Store
 __pycache__/
+
+.local-auction-key
+*.before-*
+backup-before-redesign/
+LOCAL-DEVELOPMENT.md
+!/example-past-stats.csv

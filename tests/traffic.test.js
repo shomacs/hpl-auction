@@ -28,7 +28,7 @@ function client(blocked = false) {
     },
     read: async () => { reads++; return { ...page } }
   })
-  const source = readFileSync('docs/app.js', 'utf8').replace(/^import .*$/m, '').replace(/\nstart\(\)\s*$/, '')
+  const source = readFileSync('docs/app.js', 'utf8').replace(/^import .*$/gm, '').replace(/\nstart\(\)\s*$/, '')
   vm.runInContext(source, ctx)
   vm.runInContext('live=true; state={version:0}; api=read; accept=s=>{state=s}; watchRoom(true)', ctx)
   return {

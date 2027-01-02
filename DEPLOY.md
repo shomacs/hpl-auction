@@ -2,7 +2,7 @@
 
 One auctioneer enters bids for all teams and 49 viewers can follow along. The Worker and its SQLite-backed Durable Object store the shared state separately from your computer. Updating this same Worker preserves the auction and key. The initial deployment steps below are only for setting up another account.
 
-**Privacy check.** Anyone with the public address can read the roster, bid state and results, including by calling `/api/state`. Only the auctioneer needs a key. Get consent for public display or use player aliases. If the roster must be private, add viewer access controls before using real data.
+**Privacy check.** Set separate high-entropy `VIEWER_KEY` and `AUCTION_KEY` secrets before using HPL #3 in any public deployment. A viewer key is required for all reads and live updates with protected mode enabled, and is distinct from the write-capable auctioneer key. HPL #3 shared setup fails closed if viewer protection is absent. Share the viewer key only with intended participants (not the auctioneer key); the viewer session uses a signed HTTP-only 12-hour cookie. Rotate viewer key if it is shared too widely. Obtain consent before displaying real names; synthetic rows for rehearsals. Code changes need review and deployment before this protection is active.
 
 ## Six-hour event budget
 
@@ -38,6 +38,7 @@ See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing
    ```sh
    npx wrangler@4.177.0 deploy
    npx wrangler@4.177.0 secret put AUCTION_KEY
+   npx wrangler@4.177.0 secret put VIEWER_KEY
    ```
 
    Wrangler creates the SQLite Durable Object from the migration in `wrangler.toml`. Keep the same Worker name, binding and migration for updates. Only the files listed in `docs/.assetsignore` as exceptions are published as assets. Store source rosters outside `docs/`. See [Wrangler commands](https://developers.cloudflare.com/workers/wrangler/commands/workers/) and [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/).
@@ -45,10 +46,11 @@ See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing
 ## Rehearse and go live
 
 1. Open the HTTPS address printed by Wrangler, usually `https://hpl-auction.<your-subdomain>.workers.dev/`. Use the root path. The `/?demo` page is private to each browser.
-2. Select **Viewer**, sign in with the key, then use **Auctioneer → New auction**. Rehearse with `example.csv`. On a second device, open the same root address without signing in. Verify a bid and a sale on both devices. Check that the viewer sees the new price without reloading.
+2. Select **Viewer**, sign in with the key, then use **Auctioneer → New auction**. Rehearse with `example.csv`. On a second device, open the same root address and verify it requires the viewer key before any state is shown. Sign in with the separate viewer key. Verify a bid and a sale on both devices, and verify viewer submissions are denied. Check that the viewer sees the new price without reloading.
 3. Export any results you need before replacing the room. Start the actual auction with the intended team names, budget and approved roster. Check the player count, opening prices, zero completed lots and full purses before sharing the root URL. Keep the key private. Reloading signs the auctioneer out.
 4. Use the auctioneer's screen for immediate decisions. Viewers normally receive changes immediately. A screen showing **30s refresh** may miss intermediate bids. Keep the viewer tab in the foreground. Export results from History during breaks and at the end.
 
 ## If the connection drops
 
 Pause bidding. Wait for **Live**, then check the current leader, latest history and purse before repeating any action. A lost response can follow a successful write. If the service remains unavailable, record bids manually until the shared room recovers. A local room is independent and will not merge back. CSV exports are reports, not restorable backups.
+
