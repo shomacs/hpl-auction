@@ -4,6 +4,7 @@ import {existsSync,readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {check,change,readPastStatsCSV} from './docs/engine.js'
+import {AuditLedger} from './audit-ledger.js'
 let db,inTransaction=false
 try{
  const args=process.argv.slice(2)
@@ -19,6 +20,7 @@ try{
    check(saved,'No configured auction found')
    const state=JSON.parse(saved.state)
    updated=change(state,{kind:'importPastStats',version:state.version,rows})
+   new AuditLedger({exec(q,...args){const result=db.prepare(q).all(...args);return {toArray:()=>result}}}).record(state,updated,{kind:'importPastStats',rows})
    db.prepare('UPDATE room SET state=? WHERE id=1').run(JSON.stringify(updated))
    db.exec('COMMIT');inTransaction=false
    db.close();db=null
@@ -41,4 +43,3 @@ try{
  if(db){if(inTransaction)db.exec('ROLLBACK');db.close()}
  console.error(err.message);process.exitCode=1
 }
-

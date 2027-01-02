@@ -137,3 +137,22 @@ test('historical cards default closed, retain same-player expanded card only',as
  assert.doesNotMatch(app.innerHTML,/<details[^>]*\bopen\b/)
 })
 
+
+test('private audit dashboard excludes viewers, reset is a separate confirmation and CSV strings are safe',async()=>{
+ const app={},dialog={innerHTML:'',open:false,close(){this.open=false},showModal(){this.open=true}},saved=new Map()
+ const ctx=vm.createContext({console,structuredClone,location:{protocol:'file:'},
+ document:{querySelector:q=>q==='#app'?app:dialog,addEventListener(){}},window:{addEventListener(){}},localStorage:{getItem:k=>saved.get(k)??null,setItem:(k,v)=>saved.set(k,v)},setTimeout(){},clearTimeout(){}})
+ vm.runInContext(fs.readFileSync('HPL-Auction.html','utf8').split('<script type="module">')[1].split('</script>')[0],ctx)
+ vm.runInContext(`state=change(sample(),{kind:'setup',version:sample().version,season:'hpl3',names:['A','B','C','D'],budget:10000000,players:Array.from({length:36},(_,i)=>({name:'Demo '+i,role:'Bowler'}))});live=true;key='';render()`,ctx)
+ assert.doesNotMatch(app.innerHTML,/data-act="audit"|Reset rehearsal/)
+ vm.runInContext("key='synthetic';render();resetRehearsal()",ctx)
+ assert.match(app.innerHTML,/data-act="audit"/);assert.match(app.innerHTML,/Reset rehearsal/)
+ assert.match(dialog.innerHTML,/name="reset-confirm"/);assert.match(dialog.innerHTML,/required/)
+ assert.equal(vm.runInContext('state.queue.length',ctx),36)
+ vm.runInContext("page='audit';auditData={total:1,matching:1,events:[{id:1,timestamp:'2027-01-01T00:00:00Z',run:1,version:22,action:'bid',player:'<script>',team:'A',amount:100000,purseAfter:10000000,outcome:'accepted',details:{}}]};render()",ctx)
+ assert.match(app.innerHTML,/Private audit trail/);assert.match(app.innerHTML,/Export full audit CSV/)
+ assert.match(app.innerHTML,/&lt;script&gt;/);assert.doesNotMatch(app.innerHTML,/<script>/)
+ assert.equal(ctx.csvCell('=1+2'),'"\'=1+2"')
+ assert.equal(ctx.csvCell('  @sum(1,2)'),'"\'  @sum(1,2)"')
+ assert.equal(ctx.csvCell(100000),'"100000"')
+})

@@ -1,5 +1,6 @@
 import {change, sample, season3} from './docs/engine.js'
 import {CloudRegistration,cloudRegistrationConfigured} from './cloud-registration.js'
+import {AuditLedger} from './audit-ledger.js'
 
 const SESSION_SECONDS=12*60*60
 const viewerConfigured=env=>typeof env.VIEWER_KEY==='string'&&env.VIEWER_KEY.length>=24&&env.VIEWER_KEY!==env.AUCTION_KEY
@@ -40,6 +41,13 @@ export default {
     const path = url.pathname
     const push = typeof WebSocketPair !== 'undefined'
     if(path==='/api/access')return access(request,env)
+    if(path==='/api/audit'){
+      if(request.method!=='GET')return privateError('Method not allowed',405)
+      if(!env.AUCTION_KEY||env.AUCTION_KEY.length<24||!equal(request.headers.get('Authorization'),'Bearer '+env.AUCTION_KEY))return privateError('Auctioneer key required',401)
+      if(!env.LOCAL_ONLY&&!viewerConfigured(env))return privateError('Viewer protection required',503)
+      if(request.headers.get('Origin')&&request.headers.get('Origin')!==url.origin)return privateError('Invalid origin',403)
+      return env.AUCTION.get(env.AUCTION.idFromName('league')).fetch(request)
+    }
     if(path==='/api/registration-sync'){
       if(!cloudRegistrationConfigured(env))return privateError('Registration sync is not configured',404)
       if(!viewerConfigured(env))return privateError('Viewer protection required',503)
@@ -86,13 +94,19 @@ export class Auction {
     this.env = env
     this.sql = ctx.storage.sql
     this.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, state TEXT)')
+    this.audit=new AuditLedger(this.sql)
     if(!env.LOCAL_ONLY)this.registration=new CloudRegistration(ctx.storage,env,{
-      getState:()=>this.readState(),writeState:s=>this.writeState(s),broadcast:s=>this.broadcast(s),
+      getState:()=>this.readState(),writeState:(s,before,action)=>{this.audit.record(before,s,action);this.writeState(s)},broadcast:s=>this.broadcast(s),
       authorized:()=>viewerConfigured(env)&&typeof env.AUCTION_KEY==='string'&&env.AUCTION_KEY.length>=24
     })
   }
   readState(){const row=this.sql.exec('SELECT state FROM room WHERE id=1').toArray()[0];return row?JSON.parse(row.state):null}
   writeState(s){this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)',JSON.stringify(s))}
+  transaction(fn){
+    if(this.ctx.storage.transactionSync)return this.ctx.storage.transactionSync(fn)
+    this.sql.exec('BEGIN IMMEDIATE')
+    try{const result=fn();this.sql.exec('COMMIT');return result}catch(e){this.sql.exec('ROLLBACK');throw e}
+  }
   async broadcast(state){
     const snapshot=JSON.stringify(state),protectedMode=viewerConfigured(this.env)
     for(const ws of this.ctx.getWebSockets?.()??[]){
@@ -115,6 +129,13 @@ export class Auction {
   }
 
   async fetch(request) {
+    if(new URL(request.url).pathname==='/api/audit'){
+      if(request.method!=='GET'||!this.env.AUCTION_KEY||this.env.AUCTION_KEY.length<24||!equal(request.headers.get('Authorization'),'Bearer '+this.env.AUCTION_KEY))return privateError('Auctioneer key required',401)
+      if(!this.env.LOCAL_ONLY&&!viewerConfigured(this.env))return privateError('Viewer protection required',503)
+      const q=new URL(request.url).searchParams
+      try{return Response.json(this.audit.page({before:q.has('before')?Number(q.get('before')):undefined,limit:q.has('limit')?Number(q.get('limit')):undefined,run:q.has('run')?Number(q.get('run')):null,action:q.has('action')?q.get('action'):null}),{headers:{'Cache-Control':'no-store'}})}
+      catch{return privateError('Invalid audit cursor',400)}
+    }
     if(new URL(request.url).pathname==='/api/registration-sync'){
       if(!this.registration||!this.registration.enabled)return privateError('Registration sync is not configured securely',503)
       if(!equal(request.headers.get('Authorization'),'Bearer '+this.env.AUCTION_KEY))return privateError('Auctioneer key required',401)
@@ -145,12 +166,13 @@ export class Auction {
     let snapshot = row?.state
     if (action && action.kind !== 'login') {
       try {
+        const before=state
         state = change(state, action)
+        this.transaction(()=>{this.audit.record(before,state,action);this.writeState(state)})
       } catch (error) {
         return new Response(error.message, {status: 409})
       }
       snapshot = JSON.stringify(state)
-      this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', snapshot)
       await this.broadcast(state)
       if(this.registration&&cloudRegistrationConfigured(this.env)){try{await this.registration.onStateChange(state,action.kind)}catch{/* committed state remains valid; next auctioneer refresh can restart sync */}}
     }

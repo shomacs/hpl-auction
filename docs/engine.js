@@ -152,6 +152,12 @@ function change(state,a){
     case 'setup':
       s=fresh(a.names,a.budget,a.players,a.season??'classic',a.captains??[])
       break
+    case 'resetRehearsal':
+      check(season3(s),'Rehearsal reset is available only for HPL #3')
+      check(a.confirm==='RESET REHEARSAL','Explicit rehearsal reset confirmation required')
+      s.queue=s.pool.map((_,i)=>i)
+      s.results=[];s.bids=[];s.round=1;s.started=false;s.rosterLocked=false
+      break
     case 'lockRoster':
       check(rosterOpen(s),'Roster can only be locked before the auction starts')
       s.rosterLocked=true
@@ -333,4 +339,3 @@ function readCSV(text,season='classic'){
  })
 }
 export {change,teams,balance,sample,points,check,season3,slotsRemaining,maxBid,nextBid,canBid,HPL3,targetSlots,squadsFull,rosterOpen,readCSV,csvRows,PAST_STATS_FIELDS,readPastStatsCSV,mergePastStats}
-

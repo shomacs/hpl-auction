@@ -446,6 +446,9 @@ nav .active{background:#e2edff;color:#1e4da5}
   .hero .score .bid-now b,.project-mode .hero .score .bid-now b{font-size:clamp(62px,19vw,100px)}
   .hero:not(.complete-card) .board{background-size:cover,cover,auto 70%;background-position:center,center,right top}
 }
+
+/* Private auctioneer ledger */
+.audit-panel{padding:clamp(12px,2vw,24px)}.audit-filters{display:flex;gap:.65rem;flex-wrap:wrap;align-items:flex-end;margin:1rem 0}.audit-filters label{display:flex;flex-direction:column;gap:.35rem}.audit-filters input{max-width:120px}.audit-scroll{overflow:auto;max-height:70vh;margin:.8rem 0}.audit-table{width:100%;border-collapse:collapse;text-align:left;font-size:.83rem;min-width:890px}.audit-table th,.audit-table td{padding:.65rem;border-bottom:1px solid #ffffff22;vertical-align:top}.audit-table th{position:sticky;top:0;background:#15233a;color:#fff}.audit-table pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:340px;max-height:320px;overflow:auto;font-size:.75rem}.audit-timestamp{display:block;opacity:.7;font-size:.68rem}.audit-table details{margin-top:.35rem}
 </style>
 <div id="app">Opening auction…</div>
 <dialog></dialog><div id="toast" role="status"></div>
@@ -602,6 +605,12 @@ function change(state,a){
   switch(a.kind){
     case 'setup':
       s=fresh(a.names,a.budget,a.players,a.season??'classic',a.captains??[])
+      break
+    case 'resetRehearsal':
+      check(season3(s),'Rehearsal reset is available only for HPL #3')
+      check(a.confirm==='RESET REHEARSAL','Explicit rehearsal reset confirmation required')
+      s.queue=s.pool.map((_,i)=>i)
+      s.results=[];s.bids=[];s.round=1;s.started=false;s.rosterLocked=false
       break
     case 'lockRoster':
       check(rosterOpen(s),'Roster can only be locked before the auction starts')
@@ -836,8 +845,9 @@ const button=(act,label,cls='',disabled=false)=>`<button type="button" class="${
 const identity=i=>teamIdentity(state.names[i],i)
 const crest=i=>teamCrest(state.names[i],i)
 const teamVars=i=>{const t=identity(i);return `--field:${t.field};--accent:${t.accent};--on-field:${t.text}`}
-const tabs={room:'Auction',players:'Players',teams:'Teams',history:'History'}
+const tabs={room:'Auction',players:'Players',teams:'Teams',history:'History',audit:'Audit'}
 let state,live=false,key='',page='room',project=false,busy=false,timer,offline=false,delayed=false,privateAccess=false,locked=false,watchStarted=false,syncEnabled=false,registration=null,regTimer=null,regBusy=false,recordOwner=null,expandedRecords=new Set()
+let auditData=null,auditError='',auditBusy=false,auditPaged=false,auditAction='',auditRun='',auditExporting=false
 const connectionLabel=()=>offline?'Offline':!live?'Demo':delayed?'30s refresh':'Live'
 const localKey="hpl-inr-v1"
 function announce(content,duration=3500){
@@ -864,7 +874,7 @@ function render(){
  const focused=document.activeElement
  app.innerHTML=`<header${project?' hidden':''}><div class="wrap bar">
  <div class="brand">${leagueMark()}<span>Horizon Premiere League</span></div>
- ${project?'':`<nav aria-label="Main">${Object.entries(tabs).map(([k,v])=>button(k,icon(k)+v,k===page?'active':'')).join('')}</nav>`}
+ ${project?'':`<nav aria-label="Main">${Object.entries(tabs).filter(([k])=>k!=='audit'||live&&!!key).map(([k,v])=>button(k,icon(k==='audit'?'history':k)+v,k===page?'active':'')).join('')}</nav>`}
  ${button('account',(editor()?'Auctioneer':'Viewer')+icon('down'),'account')}
  </div></header>
  <main class="wrap ${project?'project-mode':''}">
@@ -893,7 +903,7 @@ function toolbar(){
  const s=state
  const registrations=syncEnabled&&key?button('registration',`Registrations ${registration?.registrationCount??'…'}${registration?.auctionPool!=null?` (${registration.auctionPool} eligible)`:''}`,'plain'):''
  const roster=rosterOpen(s)?button('addPlayers','Add players','plain')+button('pastStats','Import past stats','plain'):''
- return registrations+roster+button('shuffle',icon('shuffle')+'Random pick','plain',!!s.bids.length||!s.queue.length)
+ return registrations+roster+(season3(s)?button('reset-rehearsal','Reset rehearsal','plain'):'')+button('shuffle',icon('shuffle')+'Random pick','plain',!!s.bids.length||!s.queue.length)
 }
 function progress(){
  const s=state,count=s.results.length,sold=s.results.filter(r=>r.team!==null).length
@@ -1021,6 +1031,7 @@ function playersPage(){
  }).join('')}</article>`
 }
 function other(){
+ if(page==='audit')return live&&key?auditPage():''
  if(page==='teams')return `<div class="squads">${state.names.map(squad).join('')}</div>`
  return page==='history'?historyPage():playersPage()
 }
@@ -1035,7 +1046,7 @@ async function requestAccess(token){
  return res.json()
 }
 function lockRoom(){
- locked=true;key='';state=null;registration=null;dialog.close()
+ locked=true;key='';state=null;registration=null;auditData=null;page='room';dialog.close()
  app.innerHTML='<main class="access"><article>'+leagueMark()+'<h1>HPL auction access</h1><p>This shared auction requires a private viewer or auctioneer key.</p><form id="viewerLogin"><label>Access key<input type="password" name="key" required autocomplete="current-password"></label><button class="primary">Sign in</button><p role="alert"></p></form></article></main>'
 }
 async function enterRoom(){
@@ -1058,8 +1069,9 @@ async function act(kind,params={}){
  const a={kind,...params,version:state.version}
  const s=live?await api(a):change(loadLocal(),a)
  if(!live)localStorage.setItem(localKey,JSON.stringify(s))
- if(kind==='pick')page='room'
+ if(kind==='pick'||kind==='resetRehearsal')page='room'
  accept(s)
+ if(kind==='resetRehearsal'){if(syncEnabled&&key)void loadRegistration();toast('Rehearsal reset. Previous audit retained.')}
  if(['unsold','setup','undo','recall','allocate','addPlayers','importPastStats'].includes(kind))toast(kind==='unsold'?'Marked unsold':'Auction updated')
  }catch(e){dialog.close();toast(e.message)}
  finally{busy=false}
@@ -1124,6 +1136,66 @@ async function finalizeRegistration(){
  }catch(err){toast(err.message)}
  finally{regBusy=false}
 }
+function auditPage(){
+ const actions=['bid','back','sold','unsold','undo','pick','recall','allocate','resetRehearsal','setup','addPlayers','registrationSync','importPastStats','lockRoster']
+ const count=auditData?.total??0,matching=auditData?.matching??0
+ const rows=(auditData?.events||[]).map(r=>`<tr><td>${esc(new Date(r.timestamp).toLocaleString())}<small class="audit-timestamp">${esc(r.timestamp)}</small></td><td>${r.run}</td><td>${esc(r.action)}</td><td>${esc(r.player??'—')}</td><td>${esc(r.team??'—')}</td><td>${r.amount==null?'—':num(r.amount)}</td><td>${r.purseAfter==null?'—':num(r.purseAfter)}</td><td>${esc(r.outcome)}<details><summary>Details</summary><pre>${esc(JSON.stringify(r.details,null,2))}</pre></details></td><td>${r.version}</td></tr>`).join('')
+ return `<article class="audit-panel"><div class="panel-head"><div><h2>Private audit trail</h2><p>Only the signed-in auctioneer can see this ledger. Rehearsal resets preserve previous runs. Records start from the audit-enabled version.</p></div><span class="badge">${count} total events</span></div>
+ <div class="audit-filters"><label>Action<select id="audit-action"><option value="">All actions</option>${actions.map(a=>`<option value="${a}" ${auditAction===a?'selected':''}>${esc(a)}</option>`).join('')}</select></label><label>Run number<input id="audit-run" type="number" min="1" placeholder="All runs" value="${esc(auditRun)}"></label>${button('audit-filter','Apply filter')}${button('audit-refresh','Refresh')}${button('audit-export','Export full audit CSV','primary',auditExporting)}</div>
+ <p>${matching} matching · ${auditData?.events?.length||0} loaded · ${auditPaged?'Auto-refresh paused while browsing older events.':'Refreshes every 5 seconds.'}</p>${auditError?'<p role="alert">'+esc(auditError)+'</p>':''}
+ <div class="audit-scroll"><table class="audit-table"><thead><tr>${['Time (local / UTC)','Run','Action','Player','Team','Bid / price','Purse after','Outcome','Version'].map(c=>'<th>'+c+'</th>').join('')}</tr></thead><tbody>${rows||'<tr><td colspan="9">No audit events loaded.</td></tr>'}</tbody></table></div>
+ ${button('audit-more','Load older events','',!auditData?.nextBefore||auditBusy)}</article>`
+}
+async function auditRequest(before=null,filtered=true){
+ check(live&&key,'Sign in as auctioneer')
+ const token=key,params=new URLSearchParams({limit:'100'})
+ if(before!==null)params.set('before',String(before))
+ if(filtered&&auditAction)params.set('action',auditAction)
+ if(filtered&&auditRun)params.set('run',auditRun)
+ const res=await fetch('./api/audit?'+params.toString(),{cache:'no-store',headers:{Authorization:'Bearer '+token}})
+ if(!res.ok)throw Error('Audit unavailable ('+res.status+')')
+ const data=await res.json()
+ check(key===token&&!!key,'Auctioneer signed out')
+ return data
+}
+async function loadAudit(more=false,automatic=false){
+ if(auditBusy||!live||!key||page!=='audit'||automatic&&auditPaged)return
+ auditBusy=true
+ try{
+  const next=await auditRequest(more?auditData?.nextBefore:null)
+  if(page!=='audit'||!key)return
+  const changed=more||JSON.stringify(next)!==JSON.stringify(auditData)
+  auditData=more?{...next,events:[...(auditData?.events||[]),...next.events]}:next
+  auditPaged=more;auditError='';auditBusy=false
+  if(changed||!automatic)render()
+ }catch(e){auditError=e.message;if(page==='audit'&&key)render()}
+ finally{auditBusy=false}
+}
+function csvCell(value){
+ const str=String(value??'')
+ return '"'+(typeof value==='string'&&/^(?:\s*[=+@-]|[\t\r\n])/.test(str)?"'"+str:str).replace(/"/g,'""')+'"'
+}
+async function exportAudit(){
+ if(auditExporting||!key)return
+ auditExporting=true;render()
+ try{
+  const rows=[];let before=null
+  do{
+   const data=await auditRequest(before,false)
+   rows.push(...data.events);before=data.nextBefore
+  }while(before!==null)
+  const columns=['Timestamp UTC','Run','Version','Event ID','Action','Player','Team','Bid or price INR','Purse before INR','Purse after INR','Outcome','Details JSON']
+  const csv=[columns,...rows.reverse().map(r=>[r.timestamp,r.run,r.version,r.id,r.action,r.player,r.team,r.amount,r.purseBefore,r.purseAfter,r.outcome,JSON.stringify(r.details)])].map(row=>row.map(csvCell).join(',')).join('\r\n')
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.download='HPL-audit.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+ }catch(e){toast(e.message)}
+ finally{auditExporting=false;if(page==='audit'&&key)render()}
+}
+function resetRehearsal(){
+ if(!editor()||!season3(state))return
+ modal('Reset rehearsal?',`<form id="resetRehearsal"><p>This clears ALL bids, sales, unsold results and pass progress for the shared room. Purse balances return to their configured amounts. Players, captains, skills, historical statistics, teams and the private audit trail are preserved. A new rehearsal run begins and registration sync reopens.</p><label><input type="checkbox" name="reset-confirm" value="yes" required> I understand and want to reset this rehearsal.</label><button class="primary">Confirm reset rehearsal</button><p role="alert"></p></form>`)
+}
+
+
 function download(){
  const rows=[['ID','Name','Skill','Base','Status','Team','Price'],...state.pool.map((p,i)=>{
  const r=state.results.find(r=>r.id===i)
@@ -1147,6 +1219,9 @@ document.addEventListener('submit',async e=>{
  const token=d.get('key')
  if(privateAccess){const access=await requestAccess(token);check(access.role==='auctioneer','Auctioneer key required')}
  await api({kind:'login'},token);key=token;dialog.close();render();if(syncEnabled)void loadRegistration()
+ }
+ if(f.id==='resetRehearsal'){
+ check(d.get('reset-confirm')==='yes','Confirm rehearsal reset');await act('resetRehearsal',{confirm:'RESET REHEARSAL'});return
  }
  if(f.id==='pastStats'){
  const file=f.elements.file.files[0];check(file&&file.size>0&&file.size<500000,'Choose a statistics CSV')
@@ -1182,7 +1257,12 @@ document.addEventListener('click',e=>{
  if(!b)return
  e.preventDefault()
  const a=b.dataset.act,s=state
- if(Object.prototype.hasOwnProperty.call(tabs,a)){page=a;render();return}
+ if(Object.prototype.hasOwnProperty.call(tabs,a)){if(a==='audit'&&(!live||!key))return;page=a;render();if(a==='audit')void loadAudit();return}
+ if(a==='reset-rehearsal'){resetRehearsal();return}
+ if(a==='audit-filter'){auditAction=$('#audit-action').value;auditRun=$('#audit-run').value;auditPaged=false;void loadAudit();return}
+ if(a==='audit-refresh'){auditPaged=false;void loadAudit();return}
+ if(a==='audit-more'){if(auditData?.nextBefore)void loadAudit(true);return}
+ if(a==='audit-export'){void exportAudit();return}
  if(a==='close')dialog.close()
  if(a==='project'){page='room';project=!project;render()}
  if((a==='minus'||a==='plus')&&!season3(s)){
@@ -1222,8 +1302,8 @@ document.addEventListener('click',e=>{
  if(a==='setup')setup()
  if(a==='addPlayers')addPlayers()
  if(a==='pastStats')pastStats()
- if(a==='logout'){key='';registration=null;dialog.close();render()}
- if(a==='viewerLogout'){key='';registration=null;fetch('./api/access',{method:'DELETE',cache:'no-store'}).then(r=>{if(r.ok)location.reload();else toast('Could not sign out. Try again.')}).catch(()=>toast('Could not sign out. Try again.'))}
+ if(a==='logout'){key='';registration=null;auditData=null;page='room';dialog.close();render()}
+ if(a==='viewerLogout'){key='';registration=null;auditData=null;page='room';fetch('./api/access',{method:'DELETE',cache:'no-store'}).then(r=>{if(r.ok)location.reload();else toast('Could not sign out. Try again.')}).catch(()=>toast('Could not sign out. Try again.'))}
 })
 function watchRoom(push){
  // Per tab, limit Cloudflare to one connection attempt per minute and
@@ -1293,12 +1373,11 @@ function watchRoom(push){
 async function start(){
  try{
  live=location.protocol!=='file:'&&location.pathname==='/'&&!location.search.includes('demo')&&document.querySelector('meta[name=shared]')!==null
- if(live){privateAccess=document.querySelector('meta[name=private-access]')!==null;syncEnabled=document.querySelector('meta[name=registration-sync]')!==null;await enterRoom();if(syncEnabled)regTimer=setInterval(()=>{if(key&&!busy&&!locked&&state&&rosterOpen(state))void loadRegistration()},30000)}
+ if(live){privateAccess=document.querySelector('meta[name=private-access]')!==null;syncEnabled=document.querySelector('meta[name=registration-sync]')!==null;await enterRoom();setInterval(()=>{if(page==='audit'&&key&&!locked)void loadAudit(false,true)},5000);if(syncEnabled)regTimer=setInterval(()=>{if(key&&!busy&&!locked&&state&&rosterOpen(state))void loadRegistration()},30000)}
  else{state=loadLocal();render();window.addEventListener('storage',e=>{if(e.key===localKey)accept(loadLocal())})}
  }catch(error){if(live&&error.status===401){lockRoom();return}console.error(error);app.textContent='Cannot open auction. Check the connection and browser storage, then reload.'}
 }
 start()
-
 
 </script>
 </html>

@@ -2,6 +2,7 @@
 // No Google credentials, no form modification, no source ID in auction state.
 import {timingSafeEqual} from 'node:crypto'
 import {change,rosterOpen} from './docs/engine.js'
+import {AuditLedger} from './audit-ledger.js'
 import {registrationSource,parseRegistrations,fetchText,normalize,blankReview} from './registration-source.js'
 export {registrationSource} from './registration-source.js'
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}})
@@ -13,6 +14,7 @@ function sameKey(a,b){
  return x.length===y.length&&timingSafeEqual(x,y)
 }
 export function createRegistrationSync({db,sheetId,gid,key,fetchImpl=fetch,clock=()=>new Date().toISOString()}){
+ const audit=new AuditLedger({exec(q,...args){const rows=db.prepare(q).all(...args);return {toArray:()=>rows}}},clock)
  db.exec('CREATE TABLE IF NOT EXISTS registration_review (id INTEGER PRIMARY KEY, snapshot TEXT)')
  let source,configurationError,inFlight=null
  try{source=registrationSource(sheetId,gid)}catch(e){configurationError=e.message}
@@ -48,6 +50,7 @@ export function createRegistrationSync({db,sheetId,gid,key,fetchImpl=fetch,clock
       const additions=parsed.eligible.filter(p=>!current.has(normalize(p.name)))
       if(additions.length){
         const next=change(s,{kind:'addPlayers',version:s.version,players:additions})
+        audit.record(s,next,{kind:'registrationSync'})
         db.prepare('UPDATE room SET state=? WHERE id=1').run(JSON.stringify(next))
       }
       save({status:'ready',registrationCount:parsed.registrationCount,lastChecked:clock(),lastSuccessful:clock(),pending:[],addedCount:additions.length,invalidCount:parsed.invalidCount,duplicateNames:parsed.duplicateNames,missingExisting,error:null})
@@ -72,6 +75,7 @@ export function createRegistrationSync({db,sheetId,gid,key,fetchImpl=fetch,clock
    requireValue(s&&rosterOpen(s),'Registration review is locked')
    requireValue(body.version===s.version,'Auction changed; refresh and review again')
    const next=change(s,{kind:'lockRoster',version:s.version})
+   audit.record(s,next,{kind:'lockRoster'})
    db.prepare('UPDATE room SET state=? WHERE id=1').run(JSON.stringify(next))
    db.exec('COMMIT')
    return {state:next,review:review()}

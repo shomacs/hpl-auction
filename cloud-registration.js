@@ -43,7 +43,7 @@ export class CloudRegistration {
   if(!this.enabled||!current||!rosterOpen(current)){await this.stop();return}
   if(current.version!==state.version)return
   // A new room should read fresh immediately, independent of the old review timestamp.
-  if(kind==='setup'){this.save(blankReview());await this.stop();await this.ensureAlarm(1000)}
+  if(kind==='setup'||kind==='resetRehearsal'){this.save(blankReview());await this.stop();await this.ensureAlarm(1000)}
  }
  async sync(){
   if(!this.enabled||!rosterOpen(this.getState()||{}))return this.review()
@@ -66,7 +66,7 @@ export class CloudRegistration {
         const current=known(s),seen=new Set(parsed.seen)
         const missingExisting=[...current].filter(n=>!seen.has(n))
         const additions=parsed.eligible.filter(p=>!current.has(normalize(p.name)))
-        if(additions.length){next=change(s,{kind:'addPlayers',version:s.version,players:additions});this.writeState(next)}
+        if(additions.length){next=change(s,{kind:'addPlayers',version:s.version,players:additions});this.writeState(next,s,{kind:'registrationSync'})}
         this.save({status:'ready',registrationCount:parsed.registrationCount,lastChecked:new Date(this.clock()).toISOString(),lastSuccessful:new Date(this.clock()).toISOString(),pending:[],addedCount:additions.length,invalidCount:parsed.invalidCount,duplicateNames:parsed.duplicateNames,missingExisting,error:null})
       })
       if(next){stage='state broadcast';await this.broadcast(next)}
@@ -105,7 +105,7 @@ export class CloudRegistration {
         if(!s||!rosterOpen(s))throw Error('Registrations are locked')
         if(body.version!==s.version)throw Error('Auction changed; refresh and review again')
         next=change(s,{kind:'lockRoster',version:s.version})
-        this.writeState(next)
+        this.writeState(next,s,{kind:'lockRoster'})
       })
       await this.stop()
       await this.broadcast(next)

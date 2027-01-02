@@ -89,3 +89,20 @@ test('no configuration is safe; absent viewer protection prevents remote sync',a
  const g=fixture(t,{secure:false})
  assert.equal((await g.sync()).status,503);await g.room.alarm();assert.equal(g.calls(),0)
 })
+
+test('rehearsal reset restarts protected registration alarm and logs registration additions/locks',async t=>{
+ const f=fixture(t);await f.setup()
+ await f.room.alarm();assert.equal(f.room.readState().pool.length,38)
+ let v=f.room.readState().version
+ let lock=await f.sync({kind:'lock',version:v});assert.equal(lock.status,200)
+ assert.equal(f.alarm(),null)
+ v=f.room.readState().version
+ const reset=await f.action({kind:'resetRehearsal',version:v,confirm:'RESET REHEARSAL'});assert.equal(reset.status,200)
+ assert.ok(f.alarm());assert.equal(f.room.readState().pool.length,38)
+ f.source(csv([row('New 1'),row('New 2'),row('New 3')]))
+ await f.room.alarm();assert.equal(f.room.readState().pool.length,39)
+ const result=await f.call('/api/audit','GET',{Authorization:'Bearer '+admin})
+ assert.ok(result.ok);const events=(await result.json()).events
+ assert.deepEqual(events.map(e=>e.action),['registrationSync','resetRehearsal','lockRoster','registrationSync','setup'])
+ assert.deepEqual(events[0].details.rosterAdded,['New 3']);assert.equal(events[0].run,2)
+})

@@ -59,3 +59,9 @@ Historical CSV also supports optional Balls Faced, Fours and Sixes. Same-competi
 ### Cloudflare registration sync
 
 Configure distinct high-entropy `AUCTION_KEY` and `VIEWER_KEY` secrets plus the authorized Google Sheet ID and response-tab GID as `HPL_SHEET_ID` and `HPL_SHEET_GID` secrets. Do not commit their actual values. The protected Worker syncs only valid non-captains before the roster locks through a five-minute Durable Object alarm; auctioneer Sync now is also available. No form changes, no phone or flat data, no age retention. The first bid or explicit lock stops additions.
+
+### Rehearsal reset and private audit
+
+The signed-in auctioneer can choose **Reset rehearsal** and explicitly confirm to restore the configured player pool, teams, captains, historical statistics and original purse balances for a new run. Any current bids, sales, unsold results, auction progress and roster lock are cleared, while the append-only audit ledger survives. Registration sync resumes while the roster is open. Do not use this after a real auction starts unless the organizers authorize a reset.
+
+**Audit** is visible only to the signed-in auctioneer; the authenticated API is separate from viewer state and WebSocket snapshots. The panel refreshes every five seconds, supports action/run filters and cursor pagination, and exports the full ledger to a spreadsheet-safe CSV. Each accepted action has a server timestamp, event/run/version IDs, player/team/bid/purse/outcome and before/after details. Registration additions and locks are included. Ledger history begins with the upgraded version; earlier bids cannot be reconstructed. Import the CSV into a private Google Sheet if needed. No direct Google write or sharing is performed.
