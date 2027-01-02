@@ -69,3 +69,19 @@ test('websocket upgrade is rejected before forwarding unless its viewer session 
  assert.equal(calls,1)
 })
 
+
+test('optional short viewer access code signs a strong cookie but cannot write or view audit',async t=>{
+ const {call,env}=session(t,true)
+ const code='Example@2027';env.VIEWER_ACCESS_CODE=code
+ const login=await call('/api/access','POST',{Authorization:'Bearer '+code})
+ assert.equal(login.status,200);assert.deepEqual(await login.json(),{role:'viewer'})
+ const cookie=login.headers.get('set-cookie').split(';')[0];assert.doesNotMatch(cookie,/Example/)
+ assert.equal((await call('/api/state','GET',{Cookie:cookie})).status,200)
+ assert.equal((await call('/api/state','POST',{Authorization:'Bearer '+code},JSON.stringify({kind:'login'}))).status,401)
+ assert.equal((await call('/api/audit','GET',{Authorization:'Bearer '+code})).status,401)
+ assert.equal((await call('/api/registration-sync','GET',{Authorization:'Bearer '+code})).status,404)
+ assert.equal((await call('/api/access','POST',{Authorization:'Bearer '+admin})).status,200)
+ assert.equal((await call('/api/access','POST',{Authorization:'Bearer wrong'})).status,401)
+ delete env.VIEWER_KEY
+ assert.equal((await call('/api/access','POST',{Authorization:'Bearer '+code})).status,503)
+})

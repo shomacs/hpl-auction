@@ -30,7 +30,10 @@ async function access(request,env){
  if(request.method!=='POST')return privateError('Method not allowed',405)
  const auth=request.headers.get('Authorization')||'',key=auth.startsWith('Bearer ')?auth.slice(7):''
  const isAuctioneer=env.AUCTION_KEY?.length>=24&&equal(key,env.AUCTION_KEY)
- if(!isAuctioneer&&!equal(key,env.VIEWER_KEY))return privateError('Invalid access key',401)
+ const viewerCode=env.VIEWER_ACCESS_CODE
+ const codeConfigured=typeof viewerCode==='string'&&viewerCode.length>=6&&viewerCode.length<=128&&viewerCode!==env.AUCTION_KEY
+ const isViewer=equal(key,env.VIEWER_KEY)||(codeConfigured&&equal(key,viewerCode))
+ if(!isAuctioneer&&!isViewer)return privateError('Invalid access key',401)
  const expiry=String(Math.floor(Date.now()/1000)+SESSION_SECONDS),token=expiry+'.'+await signature(env.VIEWER_KEY,expiry)
  return Response.json({role:isAuctioneer?'auctioneer':'viewer'},{headers:{'Set-Cookie':sessionCookie(token,url.protocol==='https:'),'Cache-Control':'no-store'}})
 }
