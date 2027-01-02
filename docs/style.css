@@ -442,3 +442,5 @@ nav .active{background:#e2edff;color:#1e4da5}
 
 /* Private auctioneer ledger */
 .audit-panel{padding:clamp(12px,2vw,24px)}.audit-filters{display:flex;gap:.65rem;flex-wrap:wrap;align-items:flex-end;margin:1rem 0}.audit-filters label{display:flex;flex-direction:column;gap:.35rem}.audit-filters input{max-width:120px}.audit-scroll{overflow:auto;max-height:70vh;margin:.8rem 0}.audit-table{width:100%;border-collapse:collapse;text-align:left;font-size:.83rem;min-width:890px}.audit-table th,.audit-table td{padding:.65rem;border-bottom:1px solid #ffffff22;vertical-align:top}.audit-table th{position:sticky;top:0;background:#15233a;color:#fff}.audit-table pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:340px;max-height:320px;overflow:auto;font-size:.75rem}.audit-timestamp{display:block;opacity:.7;font-size:.68rem}.audit-table details{margin-top:.35rem}
+
+.backup-status{padding:.75rem;border:1px solid #ffffff30;border-radius:8px;margin:.75rem 0;font-size:.85rem}

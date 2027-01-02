@@ -1,6 +1,8 @@
 import {change, sample, season3} from './docs/engine.js'
 import {CloudRegistration,cloudRegistrationConfigured} from './cloud-registration.js'
 import {AuditLedger} from './audit-ledger.js'
+import {AuditBackup} from './audit-backup.js'
+import {AuctionAlarms} from './auction-alarms.js'
 
 const SESSION_SECONDS=12*60*60
 const viewerConfigured=env=>typeof env.VIEWER_KEY==='string'&&env.VIEWER_KEY.length>=24&&env.VIEWER_KEY!==env.AUCTION_KEY
@@ -98,10 +100,14 @@ export class Auction {
     this.sql = ctx.storage.sql
     this.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, state TEXT)')
     this.audit=new AuditLedger(this.sql)
-    if(!env.LOCAL_ONLY)this.registration=new CloudRegistration(ctx.storage,env,{
-      getState:()=>this.readState(),writeState:(s,before,action)=>{this.audit.record(before,s,action);this.writeState(s)},broadcast:s=>this.broadcast(s),
-      authorized:()=>viewerConfigured(env)&&typeof env.AUCTION_KEY==='string'&&env.AUCTION_KEY.length>=24
-    })
+    if(!env.LOCAL_ONLY){
+      const authorized=()=>viewerConfigured(env)&&typeof env.AUCTION_KEY==='string'&&env.AUCTION_KEY.length>=24
+      this.backup=new AuditBackup(this.sql,env,{authorized})
+      this.alarms=new AuctionAlarms(ctx.storage,this.backup)
+      this.registration=new CloudRegistration(this.alarms.registrationStorage(),env,{
+        getState:()=>this.readState(),writeState:(s,before,action)=>{this.audit.record(before,s,action);this.writeState(s)},broadcast:s=>this.broadcast(s),authorized
+      })
+    }
   }
   readState(){const row=this.sql.exec('SELECT state FROM room WHERE id=1').toArray()[0];return row?JSON.parse(row.state):null}
   writeState(s){this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)',JSON.stringify(s))}
@@ -119,7 +125,19 @@ export class Auction {
       }catch{}
     }
   }
-  async alarm(){if(this.registration)await this.registration.alarm()}
+  async scheduleBackup(){
+    if(!this.backup||!this.alarms)return
+    try{
+      this.backup.bootstrap()
+      if(this.registration?.enabled)await this.registration.ensureAlarm()
+      await this.alarms.refresh()
+      const due=this.backup.due()
+      if(due!==null&&due<=Date.now()+150&&!this.backup.inFlight&&this.ctx.waitUntil){
+        this.ctx.waitUntil(this.backup.flush().finally(()=>this.alarms.refresh()).catch(()=>{}))
+      }
+    }catch{/* Auction result is already durable. Future admin activity/alarm resumes backup. */}
+  }
+  async alarm(){if(this.alarms)await this.alarms.alarm(this.registration)}
 
 
   // This channel only distributes snapshots. Writes always use the authenticated HTTP route.
@@ -136,7 +154,8 @@ export class Auction {
       if(request.method!=='GET'||!this.env.AUCTION_KEY||this.env.AUCTION_KEY.length<24||!equal(request.headers.get('Authorization'),'Bearer '+this.env.AUCTION_KEY))return privateError('Auctioneer key required',401)
       if(!this.env.LOCAL_ONLY&&!viewerConfigured(this.env))return privateError('Viewer protection required',503)
       const q=new URL(request.url).searchParams
-      try{return Response.json(this.audit.page({before:q.has('before')?Number(q.get('before')):undefined,limit:q.has('limit')?Number(q.get('limit')):undefined,run:q.has('run')?Number(q.get('run')):null,action:q.has('action')?q.get('action'):null}),{headers:{'Cache-Control':'no-store'}})}
+      await this.scheduleBackup()
+      try{return Response.json({...this.audit.page({before:q.has('before')?Number(q.get('before')):undefined,limit:q.has('limit')?Number(q.get('limit')):undefined,run:q.has('run')?Number(q.get('run')):null,action:q.has('action')?q.get('action'):null}),backup:this.backup?.status()??{status:'disabled'}},{headers:{'Cache-Control':'no-store'}})}
       catch{return privateError('Invalid audit cursor',400)}
     }
     if(new URL(request.url).pathname==='/api/registration-sync'){
@@ -171,13 +190,14 @@ export class Auction {
       try {
         const before=state
         state = change(state, action)
-        this.transaction(()=>{this.audit.record(before,state,action);this.writeState(state)})
+        this.transaction(()=>{this.audit.record(before,state,action);this.writeState(state);try{this.backup?.mark(action.kind)}catch{/* Immutable ledger permits later cursor recovery. */}})
       } catch (error) {
         return new Response(error.message, {status: 409})
       }
       snapshot = JSON.stringify(state)
       await this.broadcast(state)
       if(this.registration&&cloudRegistrationConfigured(this.env)){try{await this.registration.onStateChange(state,action.kind)}catch{/* committed state remains valid; next auctioneer refresh can restart sync */}}
+      if(this.backup?.configured)await this.scheduleBackup()
     }
     return new Response(snapshot ?? JSON.stringify(state), {
       headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}
