@@ -23,7 +23,7 @@ function fixture(t,{configured=true,secure=true}={}){
  room.registration.fetchImpl=async(url,opts)=>{
    calls++
    assert.equal(url,'https://docs.google.com/spreadsheets/d/'+sheet+'/gviz/tq?gid='+gid+'&tqx=out:csv&tq=select%20B%2CD%2CF%2CG%2CH%2CI%2CJ%2CK%2CL%20where%20B%20is%20not%20null&headers=1')
-   assert.equal(opts.redirect,'error')
+   assert.equal(opts.redirect,'manual')
    if(hold)await hold
    return typeof response==='string'?new Response(response,{headers:{'Content-Type':'text/csv'}}):response
  }

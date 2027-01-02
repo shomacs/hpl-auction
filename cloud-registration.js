@@ -4,10 +4,15 @@ import {registrationSource,parseRegistrations,fetchText,normalize,blankReview} f
 const INTERVAL=300000
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store'}})
 const known=s=>new Set([...(s?.pool||[]).map(p=>p.name),...(s?.captains||[])].map(normalize))
-const safeError=e=>/^(Unexpected registration|Registration source|Registration CSV|Registration sheet|Empty registration)/.test(e.message)?e.message:'Registration sheet read failed; use manual CSV if needed'
+const safeError=(e,stage)=>{
+ const message=String(e?.message||'')
+ if(/^(Unexpected registration|Registration source|Registration CSV|Registration sheet|Empty registration)/.test(message))return message
+ const kind=/illegal invocation|incompatible receiver/i.test(message)?'runtime binding':/redirect/i.test(message)?'unexpected redirect':/cache/i.test(message)?'cache option':/timeout|aborted/i.test(message)?'timeout':/sql|sqlite|transaction/i.test(message)?'database transaction':/network|fetch|connect|dns/i.test(message)?'network':e?.name==='TypeError'?'runtime type error':'unexpected error'
+ return 'Registration '+stage+' failed ('+kind+'); use manual CSV if needed'
+}
 export const cloudRegistrationConfigured=env=>!env.LOCAL_ONLY&&(env.HPL_SHEET_ID!==undefined||env.HPL_SHEET_GID!==undefined)
 export class CloudRegistration {
- constructor(storage,env,{getState,writeState,broadcast,authorized,fetchImpl=fetch,clock=Date.now}){
+ constructor(storage,env,{getState,writeState,broadcast,authorized,fetchImpl=(url,opts)=>fetch(url,opts),clock=Date.now}){
   Object.assign(this,{storage,env,getState,writeState,broadcast,authorized,fetchImpl,clock})
   this.sql=storage.sql
   this.sql.exec('CREATE TABLE IF NOT EXISTS registration_review (id INTEGER PRIMARY KEY, snapshot TEXT)')
@@ -47,8 +52,12 @@ export class CloudRegistration {
   try{source=this.source()}catch{await this.stop();return this.review()}
   this.inFlight=(async()=>{
     const initial=this.getState()
+    let stage='source read'
     try{
-      const parsed=parseRegistrations(await fetchText(source,this.fetchImpl))
+      const text=await fetchText(source,this.fetchImpl)
+      stage='CSV validation'
+      const parsed=parseRegistrations(text)
+      stage='review save'
       // Never apply a response that raced a different room, a bid, a lock, or a competing roster update.
       let next
       this.storage.transactionSync(()=>{
@@ -60,10 +69,10 @@ export class CloudRegistration {
         if(additions.length){next=change(s,{kind:'addPlayers',version:s.version,players:additions});this.writeState(next)}
         this.save({status:'ready',registrationCount:parsed.registrationCount,lastChecked:new Date(this.clock()).toISOString(),lastSuccessful:new Date(this.clock()).toISOString(),pending:[],addedCount:additions.length,invalidCount:parsed.invalidCount,duplicateNames:parsed.duplicateNames,missingExisting,error:null})
       })
-      if(next)await this.broadcast(next)
+      if(next){stage='state broadcast';await this.broadcast(next)}
     }catch(e){
       const s=this.getState()
-      if(s&&rosterOpen(s)&&s.version===initial.version&&this.enabled)this.save({...this.saved(),status:'error',lastChecked:new Date(this.clock()).toISOString(),error:safeError(e)})
+      if(s&&rosterOpen(s)&&s.version===initial.version&&this.enabled)this.save({...this.saved(),status:'error',lastChecked:new Date(this.clock()).toISOString(),error:safeError(e,stage)})
     }
   })()
   try{await this.inFlight}finally{this.inFlight=null}

@@ -31,7 +31,8 @@ export function parseRegistrations(text){
  return {registrationCount:rows.length,eligible,invalidCount,duplicateNames,seen:[...counts.keys()]}
 }
 export async function fetchText(url,fetchImpl){
- const res=await fetchImpl(url,{method:'GET',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000),headers:{Accept:'text/csv'}})
+ const res=await fetchImpl(url,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Accept:'text/csv','Cache-Control':'no-cache'}})
+ requireValue(!(res.status>=300&&res.status<400),'Registration source redirected; check sheet access')
  requireValue(res.ok,'Registration sheet unavailable or not readable; check access or use manual CSV')
  requireValue((res.headers.get('content-type')||'').toLowerCase().includes('csv'),'Registration sheet did not return CSV; check access or use manual CSV')
  const claimed=Number(res.headers.get('content-length')||0)

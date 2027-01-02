@@ -20,7 +20,7 @@ function fixture(t,initialCSV=csv([row('New 1'),row('New 2')])){
  const registration=createRegistrationSync({db,sheetId:sourceId,gid,key,fetchImpl:async(url,options)=>{
   calls++
   assert.equal(url,'https://docs.google.com/spreadsheets/d/'+sourceId+'/gviz/tq?gid='+gid+'&tqx=out:csv&tq=select%20B%2CD%2CF%2CG%2CH%2CI%2CJ%2CK%2CL%20where%20B%20is%20not%20null&headers=1')
-  assert.equal(options.redirect,'error');assert.equal(options.method,'GET')
+  assert.equal(options.redirect,'manual');assert.equal(options.method,'GET')
   return blocked?new Response('<html>Sign in</html>',{headers:{'Content-Type':'text/html'}}):new Response(text,{headers:{'Content-Type':'text/csv'}})
  }})
  const get=()=>JSON.parse(db.prepare('SELECT state FROM room WHERE id=1').get().state)
