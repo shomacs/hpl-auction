@@ -22,7 +22,7 @@ See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing
 
 ## Publish once
 
-1. Create a Cloudflare account or use an existing account on Workers Free. Choose a [workers.dev subdomain](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) if prompted. Check that the Worker name `hpl-auction` is available in your account. If an unrelated Worker already uses that name, change `name` in `wrangler.toml` before deploying.
+1. Create a Cloudflare account or use an existing account on Workers Free. Choose a [workers.dev subdomain](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) if prompted. Check that the Worker name `hpl-auction-2027` is available in your account. If an unrelated Worker already uses that name, change `name` in `wrangler.toml` before deploying.
 2. Use Node 24 and npm. From the extracted project folder, sign in and verify the target account. The dry run builds locally without publishing.
 
    ```sh
@@ -45,7 +45,7 @@ See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing
 
 ## Rehearse and go live
 
-1. Open the HTTPS address printed by Wrangler, usually `https://hpl-auction.<your-subdomain>.workers.dev/`. Use the root path. The `/?demo` page is private to each browser.
+1. Open the HTTPS address printed by Wrangler, usually `https://hpl-auction-2027.<your-subdomain>.workers.dev/`. Use the root path. The `/?demo` page is private to each browser.
 2. Select **Viewer**, sign in with the key, then use **Auctioneer → New auction**. Rehearse with `example.csv`. On a second device, open the same root address and verify it requires the viewer key before any state is shown. Sign in with the separate viewer key. Verify a bid and a sale on both devices, and verify viewer submissions are denied. Check that the viewer sees the new price without reloading.
 3. Export any results you need before replacing the room. Start the actual auction with the intended team names, budget and approved roster. Check the player count, opening prices, zero completed lots and full purses before sharing the root URL. Keep the key private. Reloading signs the auctioneer out.
 4. Use the auctioneer's screen for immediate decisions. Viewers normally receive changes immediately. A screen showing **30s refresh** may miss intermediate bids. Keep the viewer tab in the foreground. Export results from History during breaks and at the end.
@@ -54,3 +54,7 @@ See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing
 
 Pause bidding. Wait for **Live**, then check the current leader, latest history and purse before repeating any action. A lost response can follow a successful write. If the service remains unavailable, record bids manually until the shared room recovers. A local room is independent and will not merge back. CSV exports are reports, not restorable backups.
 
+
+## HPL #3 protected Worker
+
+Keep the earlier Worker/room intact. This branch uses the separate Worker name `hpl-auction-2027`. Set distinct `AUCTION_KEY` and `VIEWER_KEY` plus `HPL_SHEET_ID` and `HPL_SHEET_GID` as private secrets, with a trusted JSON secrets file outside the checkout (`wrangler deploy --secrets-file /private/path/secrets.json`). Confirm unauthenticated state reads and viewer writes are blocked before initializing real players. Cloud sync runs every five minutes while registration is open, and stops once bidding starts or the roster is locked.

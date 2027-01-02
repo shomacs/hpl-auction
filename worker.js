@@ -1,4 +1,5 @@
 import {change, sample, season3} from './docs/engine.js'
+import {CloudRegistration,cloudRegistrationConfigured} from './cloud-registration.js'
 
 const SESSION_SECONDS=12*60*60
 const viewerConfigured=env=>typeof env.VIEWER_KEY==='string'&&env.VIEWER_KEY.length>=24&&env.VIEWER_KEY!==env.AUCTION_KEY
@@ -39,6 +40,13 @@ export default {
     const path = url.pathname
     const push = typeof WebSocketPair !== 'undefined'
     if(path==='/api/access')return access(request,env)
+    if(path==='/api/registration-sync'){
+      if(!cloudRegistrationConfigured(env))return privateError('Registration sync is not configured',404)
+      if(!viewerConfigured(env))return privateError('Viewer protection required',503)
+      if(!env.AUCTION_KEY||env.AUCTION_KEY.length<24||!equal(request.headers.get('Authorization'),'Bearer '+env.AUCTION_KEY))return privateError('Auctioneer key required',401)
+      if(request.headers.get('Origin')&&request.headers.get('Origin')!==url.origin)return privateError('Invalid origin',403)
+      return env.AUCTION.get(env.AUCTION.idFromName('league')).fetch(request)
+    }
     if((path==='/api/state'||path==='/api/live')&&viewerMisconfigured(env))return privateError('Viewer protection is misconfigured; contact the organiser',503)
     if (path === '/api/live') {
       if (!push || request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -61,7 +69,7 @@ export default {
     }
     const response = await env.ASSETS.fetch(request)
     if (path !== '/' || !response.ok) return response
-    const marker = (push ? '<meta name="shared" content="push">' : '<meta name="shared">')+(viewerConfigured(env)?'<meta name="private-access">':'')+(env.LOCAL_ONLY&&env.REGISTRATION_SYNC?'<meta name="registration-sync">':'')
+    const marker = (push ? '<meta name="shared" content="push">' : '<meta name="shared">')+(viewerConfigured(env)?'<meta name="private-access">':'')+((env.LOCAL_ONLY&&env.REGISTRATION_SYNC||viewerConfigured(env)&&cloudRegistrationConfigured(env))?'<meta name="registration-sync">':'')
     const html = (await response.text()).replace('<title>', marker + '<title>')
     const socketOrigin = (url.protocol === 'https:' ? 'wss://' : 'ws://') + url.host
     return new Response(html, {headers: {
@@ -78,7 +86,24 @@ export class Auction {
     this.env = env
     this.sql = ctx.storage.sql
     this.sql.exec('CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, state TEXT)')
+    if(!env.LOCAL_ONLY)this.registration=new CloudRegistration(ctx.storage,env,{
+      getState:()=>this.readState(),writeState:s=>this.writeState(s),broadcast:s=>this.broadcast(s),
+      authorized:()=>viewerConfigured(env)&&typeof env.AUCTION_KEY==='string'&&env.AUCTION_KEY.length>=24
+    })
   }
+  readState(){const row=this.sql.exec('SELECT state FROM room WHERE id=1').toArray()[0];return row?JSON.parse(row.state):null}
+  writeState(s){this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)',JSON.stringify(s))}
+  async broadcast(state){
+    const snapshot=JSON.stringify(state),protectedMode=viewerConfigured(this.env)
+    for(const ws of this.ctx.getWebSockets?.()??[]){
+      try{
+        if(protectedMode&&!await tokenAuthorized(ws.deserializeAttachment?.(),this.env)||!protectedMode&&!this.env.LOCAL_ONLY&&season3(state))ws.close(1008,'Viewer sign-in required')
+        else ws.send(snapshot)
+      }catch{}
+    }
+  }
+  async alarm(){if(this.registration)await this.registration.alarm()}
+
 
   // This channel only distributes snapshots. Writes always use the authenticated HTTP route.
   webSocketMessage(ws) {
@@ -90,6 +115,11 @@ export class Auction {
   }
 
   async fetch(request) {
+    if(new URL(request.url).pathname==='/api/registration-sync'){
+      if(!this.registration||!this.registration.enabled)return privateError('Registration sync is not configured securely',503)
+      if(!equal(request.headers.get('Authorization'),'Bearer '+this.env.AUCTION_KEY))return privateError('Auctioneer key required',401)
+      return this.registration.handle(request)
+    }
     let action
     if (request.method === 'POST') {
       try {
@@ -121,19 +151,11 @@ export class Auction {
       }
       snapshot = JSON.stringify(state)
       this.sql.exec('INSERT OR REPLACE INTO room VALUES (1, ?)', snapshot)
-      for (const ws of this.ctx.getWebSockets?.() ?? []) {
-        // A viewer disconnecting must never turn a committed bid into an HTTP failure.
-        try {
-          // Re-check socket auth before distributing private data. Pre-auth sockets and sessions
-          // expired or invalidated by a rotated viewer key never receive a new HPL #3 snapshot.
-          if(protectedMode&&!await tokenAuthorized(ws.deserializeAttachment?.(),this.env)||!protectedMode&&!this.env.LOCAL_ONLY&&season3(state))ws.close(1008,'Viewer sign-in required')
-          else ws.send(snapshot)
-        } catch { /* socket already closed */ }
-      }
+      await this.broadcast(state)
+      if(this.registration&&cloudRegistrationConfigured(this.env)){try{await this.registration.onStateChange(state,action.kind)}catch{/* committed state remains valid; next auctioneer refresh can restart sync */}}
     }
     return new Response(snapshot ?? JSON.stringify(state), {
       headers: {'Content-Type': 'application/json', 'Cache-Control': 'no-store'}
     })
   }
 }
-
